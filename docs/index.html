@@ -1,0 +1,922 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>S.T DC — 데이터센터 디지털 트윈</title>
+<link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Noto+Sans+KR:wght@300;400;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg:       #060a0f;
+    --panel:    #0b1120;
+    --border:   #1a2d4a;
+    --accent:   #00d4ff;
+    --accent2:  #00ff9d;
+    --warn:     #ffaa00;
+    --danger:   #ff3b3b;
+    --text:     #c8dff0;
+    --muted:    #4a6a88;
+    --font-mono: 'Share Tech Mono', monospace;
+    --font-ui:   'Noto Sans KR', sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-ui);
+    font-size: 13px;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* ── scanline overlay ── */
+  body::before {
+    content:'';
+    position:fixed;inset:0;
+    background: repeating-linear-gradient(0deg, transparent, transparent 2px, rgba(0,212,255,0.015) 2px, rgba(0,212,255,0.015) 4px);
+    pointer-events:none;z-index:9999;
+  }
+
+  /* ── header ── */
+  header {
+    display:flex; align-items:center; justify-content:space-between;
+    padding: 12px 24px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+    position: sticky; top:0; z-index:100;
+  }
+  .logo {
+    font-family: var(--font-mono);
+    font-size: 18px;
+    color: var(--accent);
+    letter-spacing: 4px;
+  }
+  .logo span { color: var(--accent2); }
+  .status-bar {
+    display:flex; gap:20px; align-items:center;
+    font-family: var(--font-mono); font-size:11px; color: var(--muted);
+  }
+  .status-dot {
+    width:8px;height:8px;border-radius:50%;
+    background: var(--accent2);
+    box-shadow: 0 0 8px var(--accent2);
+    animation: pulse 2s infinite;
+  }
+  .status-dot.alert { background:var(--danger); box-shadow:0 0 8px var(--danger); }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.4} }
+
+  /* ── layout ── */
+  .main { display:grid; grid-template-columns: 1fr 320px; gap:1px; background:var(--border); height: calc(100vh - 49px); }
+  .left-col { background:var(--bg); overflow-y:auto; padding:16px; display:flex; flex-direction:column; gap:16px; }
+  .right-col { background:var(--bg); overflow-y:auto; padding:16px; display:flex; flex-direction:column; gap:12px; }
+
+  /* ── panels ── */
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    overflow: hidden;
+  }
+  .panel-header {
+    display:flex; align-items:center; justify-content:space-between;
+    padding: 8px 14px;
+    background: rgba(0,212,255,0.05);
+    border-bottom: 1px solid var(--border);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--accent);
+    letter-spacing: 2px;
+    text-transform: uppercase;
+  }
+  .panel-body { padding: 14px; }
+
+  /* ── floor map ── */
+  #floormap {
+    width:100%; aspect-ratio:16/9;
+    background: #050d17;
+    border-radius:3px;
+    position:relative;
+    overflow:hidden;
+  }
+  #floormap svg { width:100%; height:100%; }
+
+  /* ── rack grid ── */
+  .rack {
+    cursor:pointer;
+    transition: all 0.3s;
+  }
+  .rack rect {
+    stroke-width:1.5;
+    rx:3; ry:3;
+    transition: all 0.4s;
+  }
+  .rack:hover rect { filter: brightness(1.4); }
+  .rack.isolated rect { stroke: var(--warn) !important; stroke-dasharray:4,2; }
+  .rack.fire rect { stroke: var(--danger) !important; }
+  .rack.fire .rack-bg { animation: flicker 0.5s infinite alternate; }
+  @keyframes flicker { from{opacity:0.7} to{opacity:1} }
+
+  /* ── sensor charts ── */
+  .sensor-grid { display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px; }
+  .sensor-card {
+    background: rgba(0,0,0,0.4);
+    border: 1px solid var(--border);
+    border-radius:3px;
+    padding:10px;
+  }
+  .sensor-label { font-family:var(--font-mono); font-size:10px; color:var(--muted); letter-spacing:1px; margin-bottom:6px; }
+  .sensor-value { font-family:var(--font-mono); font-size:22px; font-weight:bold; }
+  .sensor-value.normal { color: var(--accent2); }
+  .sensor-value.warn   { color: var(--warn); }
+  .sensor-value.danger { color: var(--danger); text-shadow:0 0 10px var(--danger); }
+  .sensor-bar { height:4px; background: rgba(255,255,255,0.1); border-radius:2px; margin-top:6px; overflow:hidden; }
+  .sensor-bar-fill { height:100%; border-radius:2px; transition: width 0.5s, background 0.5s; }
+
+  /* ── mini sparkline ── */
+  .sparkline { width:100%; height:32px; margin-top:4px; }
+
+  /* ── timeline / log ── */
+  .log-container { max-height:200px; overflow-y:auto; font-family:var(--font-mono); font-size:11px; }
+  .log-entry {
+    display:flex; gap:10px; padding:4px 0;
+    border-bottom:1px solid rgba(26,45,74,0.5);
+    align-items:flex-start;
+  }
+  .log-time { color:var(--muted); white-space:nowrap; }
+  .log-msg { color:var(--text); }
+  .log-msg.info   { color:var(--accent); }
+  .log-msg.warn   { color:var(--warn); }
+  .log-msg.danger { color:var(--danger); }
+  .log-msg.ok     { color:var(--accent2); }
+
+  /* ── risk score ── */
+  .risk-ring-wrap { display:flex; justify-content:center; padding:8px 0; }
+  .risk-label { text-align:center; font-family:var(--font-mono); font-size:11px; color:var(--muted); margin-bottom:8px; }
+
+  /* ── recovery list ── */
+  .recovery-item {
+    display:flex; align-items:center; gap:10px;
+    padding:7px 10px;
+    border:1px solid var(--border);
+    border-radius:3px;
+    margin-bottom:6px;
+    font-size:12px;
+    transition: all 0.3s;
+  }
+  .recovery-item.done { border-color:var(--accent2); opacity:0.6; }
+  .recovery-item.active { border-color:var(--accent); background:rgba(0,212,255,0.07); }
+  .recovery-item.pending { opacity:0.4; }
+  .rec-num { font-family:var(--font-mono); font-size:16px; color:var(--muted); width:24px; text-align:center; }
+  .rec-info { flex:1; }
+  .rec-name { font-weight:600; }
+  .rec-dep { font-size:10px; color:var(--muted); margin-top:2px; }
+  .rec-status { font-family:var(--font-mono); font-size:10px; }
+  .rec-status.done { color:var(--accent2); }
+  .rec-status.active { color:var(--accent); }
+  .rec-status.pending { color:var(--muted); }
+
+  /* ── fire type badge ── */
+  .fire-type-badge {
+    display:inline-flex; align-items:center; gap:6px;
+    padding:4px 12px; border-radius:2px;
+    font-family:var(--font-mono); font-size:11px;
+    background: rgba(255,59,59,0.15);
+    border:1px solid var(--danger);
+    color:var(--danger);
+  }
+  .fire-type-badge.arc { border-color:#ff6b00; color:#ff6b00; background:rgba(255,107,0,0.15); }
+  .fire-type-badge.thermal { border-color:var(--danger); }
+  .fire-type-badge.none { border-color:var(--accent2); color:var(--accent2); background:rgba(0,255,157,0.1); }
+
+  /* ── buttons ── */
+  .btn-row { display:flex; gap:8px; flex-wrap:wrap; }
+  button {
+    font-family:var(--font-mono); font-size:11px; letter-spacing:1px;
+    padding:7px 14px; border-radius:2px; cursor:pointer;
+    border:1px solid; transition:all 0.2s; background:transparent;
+  }
+  button.primary { border-color:var(--accent); color:var(--accent); }
+  button.primary:hover { background:rgba(0,212,255,0.15); }
+  button.danger-btn { border-color:var(--danger); color:var(--danger); }
+  button.danger-btn:hover { background:rgba(255,59,59,0.15); }
+  button.success { border-color:var(--accent2); color:var(--accent2); }
+  button.success:hover { background:rgba(0,255,157,0.15); }
+  button:disabled { opacity:0.3; cursor:not-allowed; }
+
+  /* ── phase indicator ── */
+  .phase-steps { display:flex; gap:0; overflow:hidden; border-radius:3px; border:1px solid var(--border); }
+  .phase-step {
+    flex:1; padding:7px 4px; text-align:center;
+    font-family:var(--font-mono); font-size:9px; letter-spacing:1px;
+    border-right:1px solid var(--border); color:var(--muted);
+    transition:all 0.4s;
+  }
+  .phase-step:last-child { border-right:none; }
+  .phase-step.active { background:rgba(0,212,255,0.15); color:var(--accent); }
+  .phase-step.done { background:rgba(0,255,157,0.1); color:var(--accent2); }
+  .phase-step.fire { background:rgba(255,59,59,0.15); color:var(--danger); }
+
+  /* ── scrollbar ── */
+  ::-webkit-scrollbar { width:4px; }
+  ::-webkit-scrollbar-track { background:transparent; }
+  ::-webkit-scrollbar-thumb { background:var(--border); border-radius:2px; }
+
+  /* ── tooltip ── */
+  #tooltip {
+    position:fixed; pointer-events:none;
+    background:rgba(11,17,32,0.95); border:1px solid var(--accent);
+    padding:8px 12px; border-radius:3px;
+    font-family:var(--font-mono); font-size:11px; color:var(--text);
+    z-index:9000; display:none; max-width:200px;
+  }
+
+  /* ── selected rack detail ── */
+  .rack-detail { font-family:var(--font-mono); font-size:11px; }
+  .rack-detail-row { display:flex; justify-content:space-between; padding:3px 0; border-bottom:1px solid rgba(26,45,74,0.5); }
+  .rack-detail-row span:last-child { color:var(--accent); }
+
+  /* data risk */
+  .data-risk-bar { height:8px; background:rgba(255,255,255,0.08); border-radius:4px; overflow:hidden; margin:4px 0; }
+  .data-risk-fill { height:100%; border-radius:4px; transition:width 0.6s, background 0.6s; }
+
+  @keyframes slideIn { from{transform:translateX(20px);opacity:0} to{transform:translateX(0);opacity:1} }
+  .log-entry { animation: slideIn 0.3s ease; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">S.T<span>·</span>DC <span style="font-size:11px;color:var(--muted);letter-spacing:2px;">DIGITAL TWIN v1.0</span></div>
+  <div class="status-bar">
+    <div class="status-dot" id="systemDot"></div>
+    <span id="systemStatus">SYSTEM NOMINAL</span>
+    <span style="color:var(--border)">|</span>
+    <span id="clock" style="color:var(--accent)">--:--:--</span>
+    <span style="color:var(--border)">|</span>
+    <span>RACK: 16 ACTIVE</span>
+  </div>
+</header>
+
+<div class="main">
+  <!-- ── LEFT COLUMN ── -->
+  <div class="left-col">
+
+    <!-- Phase Indicator -->
+    <div class="phase-steps" id="phaseSteps">
+      <div class="phase-step active" data-phase="0">MONITOR</div>
+      <div class="phase-step" data-phase="1">DETECT</div>
+      <div class="phase-step" data-phase="2">CLASSIFY</div>
+      <div class="phase-step" data-phase="3">ISOLATE</div>
+      <div class="phase-step" data-phase="4">SUPPRESS</div>
+      <div class="phase-step" data-phase="5">RECOVER</div>
+    </div>
+
+    <!-- Floor Map -->
+    <div class="panel">
+      <div class="panel-header">
+        <span>FLOOR MAP — 데이터센터 구획도</span>
+        <span id="mapStatus" style="color:var(--accent2)">정상 운영 중</span>
+      </div>
+      <div class="panel-body" style="padding:10px;">
+        <div id="floormap"></div>
+        <div style="display:flex;gap:16px;margin-top:8px;font-family:var(--font-mono);font-size:10px;color:var(--muted);">
+          <span><span style="color:var(--accent2)">█</span> 정상</span>
+          <span><span style="color:var(--warn)">█</span> 경보/격리</span>
+          <span><span style="color:var(--danger)">█</span> 화재 발생</span>
+          <span><span style="color:#5566aa">█</span> 비활성</span>
+          <span style="margin-left:auto;color:var(--accent)">클릭하여 상세 보기</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Sensor Grid -->
+    <div class="panel">
+      <div class="panel-header">
+        <span>SENSOR ARRAY — 실시간 감지 데이터</span>
+        <span style="color:var(--muted)" id="sensorTick">●</span>
+      </div>
+      <div class="panel-body">
+        <div class="sensor-grid" id="sensorGrid"></div>
+      </div>
+    </div>
+
+    <!-- Controls -->
+    <div class="panel">
+      <div class="panel-header"><span>SIMULATION CONTROL</span></div>
+      <div class="panel-body">
+        <div class="btn-row">
+          <button class="danger-btn" id="btnFireArc" onclick="triggerFire('arc')">⚡ 아크 화재 발생</button>
+          <button class="danger-btn" id="btnFireThermal" onclick="triggerFire('thermal')">🔋 열폭주 화재 발생</button>
+          <button class="primary" id="btnAutoRespond" onclick="startAutoResponse()" disabled>▶ 자동 대응 시작</button>
+          <button class="success" id="btnReset" onclick="resetSimulation()">↺ 초기화</button>
+        </div>
+        <div style="margin-top:10px;font-family:var(--font-mono);font-size:10px;color:var(--muted);">
+          화재 발생 버튼을 누르면 S.T DC 시스템이 탐지 → 분류 → 격리 → 복구 순으로 자동 대응합니다
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- ── RIGHT COLUMN ── -->
+  <div class="right-col">
+
+    <!-- Fire Type -->
+    <div class="panel">
+      <div class="panel-header"><span>FIRE CLASSIFICATION</span></div>
+      <div class="panel-body">
+        <div class="risk-label">감지된 화재 유형</div>
+        <div id="fireTypeBadge" class="fire-type-badge none">✓ 화재 없음 / NOMINAL</div>
+        <div id="fireTypeDesc" style="margin-top:10px;font-size:11px;color:var(--muted);line-height:1.6;"></div>
+      </div>
+    </div>
+
+    <!-- Data Risk Score -->
+    <div class="panel">
+      <div class="panel-header"><span>DATA RISK SCORE</span></div>
+      <div class="panel-body">
+        <div class="risk-ring-wrap">
+          <svg width="100" height="100" viewBox="0 0 100 100">
+            <circle cx="50" cy="50" r="40" fill="none" stroke="rgba(26,45,74,0.8)" stroke-width="10"/>
+            <circle id="riskArc" cx="50" cy="50" r="40" fill="none" stroke="var(--accent2)"
+              stroke-width="10" stroke-linecap="round"
+              stroke-dasharray="251.2" stroke-dashoffset="251.2"
+              transform="rotate(-90 50 50)"
+              style="transition:all 0.8s;"/>
+            <text id="riskNum" x="50" y="50" text-anchor="middle" dominant-baseline="central"
+              font-family="'Share Tech Mono'" font-size="22" fill="#c8dff0">0</text>
+            <text x="50" y="66" text-anchor="middle" font-family="'Share Tech Mono'" font-size="8" fill="var(--muted)">/100</text>
+          </svg>
+        </div>
+        <div style="font-size:11px;">
+          <div style="display:flex;justify-content:space-between;color:var(--muted);font-family:var(--font-mono);font-size:10px;margin-bottom:6px;">
+            <span>0–39</span><span>40–69</span><span>70–100</span>
+          </div>
+          <div style="display:flex;gap:2px;height:4px;border-radius:2px;overflow:hidden;margin-bottom:10px;">
+            <div style="flex:4;background:var(--accent2);border-radius:2px 0 0 2px;"></div>
+            <div style="flex:3;background:var(--warn);"></div>
+            <div style="flex:3;background:var(--danger);border-radius:0 2px 2px 0;"></div>
+          </div>
+          <div id="riskAction" style="font-family:var(--font-mono);font-size:10px;color:var(--muted);">정상 — 조치 불필요</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Selected Rack Detail -->
+    <div class="panel" id="rackDetailPanel">
+      <div class="panel-header"><span>RACK DETAIL</span><span id="rackDetailId" style="color:var(--muted)">선택 없음</span></div>
+      <div class="panel-body">
+        <div class="rack-detail" id="rackDetailBody">
+          <div style="color:var(--muted);font-size:11px;">구획도에서 랙을 클릭하세요</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Recovery Priority -->
+    <div class="panel">
+      <div class="panel-header"><span>RECOVERY PRIORITY</span></div>
+      <div class="panel-body" id="recoveryList">
+        <div style="color:var(--muted);font-family:var(--font-mono);font-size:11px;">화재 발생 후 복구 순서가 자동 생성됩니다</div>
+      </div>
+    </div>
+
+    <!-- Event Log -->
+    <div class="panel" style="flex:1;">
+      <div class="panel-header"><span>EVENT LOG</span><span id="logCount" style="color:var(--muted)">0 EVENTS</span></div>
+      <div class="panel-body" style="padding:8px 14px;">
+        <div class="log-container" id="logContainer"></div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<div id="tooltip"></div>
+
+<script>
+// ═══════════════════════════════════════════════
+// STATE
+// ═══════════════════════════════════════════════
+const W = 800, H = 450;
+const ZONES = [
+  { id:'Z1', name:'서버 A존', x:40,  y:40,  w:200, h:360, color:'#0a1e30' },
+  { id:'Z2', name:'서버 B존', x:280, y:40,  w:200, h:360, color:'#0a1e30' },
+  { id:'Z3', name:'DB/스토리지', x:520, y:40,  w:120, h:160, color:'#0d1a28' },
+  { id:'Z4', name:'네트워크',   x:520, y:240, w:120, h:160, color:'#0d1a28' },
+  { id:'Z5', name:'UPS/전원',   x:680, y:40,  w:80,  h:360, color:'#0d1520' },
+];
+
+// 16 racks: 4 cols × 4 rows in Z1, 4 cols × 4 rows in Z2
+const RACKS = [];
+let rackId = 0;
+for(let z=0;z<2;z++) {
+  for(let r=0;r<8;r++) {
+    const col = r % 2, row = Math.floor(r/2);
+    const zx = z===0 ? 50 : 290;
+    RACKS.push({
+      id: `R${String(++rackId).padStart(2,'0')}`,
+      zone: z===0?'Z1':'Z2',
+      x: zx + col*90,
+      y: 60 + row*80,
+      w:70, h:60,
+      temp: 22 + Math.random()*8,
+      smoke: Math.random()*5,
+      current: 20 + Math.random()*10,
+      battV: 48 + Math.random()*2,
+      state: 'normal', // normal | alert | fire | isolated
+    });
+  }
+}
+
+const SENSORS = [
+  { key:'temp',    label:'온도 (MAX)', unit:'°C', max:90, warnAt:55, dangerAt:70, history:[] },
+  { key:'smoke',   label:'연기농도',   unit:'ppm',max:500,warnAt:150,dangerAt:300,history:[] },
+  { key:'current', label:'전류 이상',  unit:'A',  max:80, warnAt:50, dangerAt:65, history:[] },
+  { key:'battV',   label:'배터리 전압',unit:'V',  max:55, warnAt:44, dangerAt:40, history:[] },
+  { key:'risk',    label:'위험 점수',  unit:'',   max:100,warnAt:40, dangerAt:70, history:[] },
+  { key:'humid',   label:'습도',       unit:'%',  max:100,warnAt:75, dangerAt:85, history:[] },
+];
+
+let state = {
+  phase: 0,           // 0=monitor 1=detect 2=classify 3=isolate 4=suppress 5=recover
+  fireType: null,     // 'arc' | 'thermal' | null
+  fireRack: null,
+  isolated: new Set(),
+  riskScore: 0,
+  recoverStep: 0,
+  tickCount: 0,
+  running: false,
+  autoRunning: false,
+  logs: [],
+  humid: 45,
+};
+
+const RECOVERY = [
+  { name:'인증 서비스', dep:'최우선 — 모든 서비스 의존',    svc:'AUTH' },
+  { name:'네트워크 코어', dep:'인증 복구 이후',              svc:'NET'  },
+  { name:'데이터베이스', dep:'네트워크 연결 확인 후',        svc:'DB'   },
+  { name:'애플리케이션', dep:'DB 정합성 검증 후',            svc:'APP'  },
+  { name:'공공 민원 포털', dep:'전체 스택 복구 완료 후',     svc:'WEB'  },
+];
+
+// ═══════════════════════════════════════════════
+// RENDER FLOOR MAP
+// ═══════════════════════════════════════════════
+function renderMap() {
+  const fp = document.getElementById('floormap');
+  fp.innerHTML = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <filter id="glow"><feGaussianBlur stdDeviation="3" result="blur"/>
+        <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+      <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse">
+        <path d="M 20 0 L 0 0 0 20" fill="none" stroke="rgba(0,212,255,0.06)" stroke-width="0.5"/>
+      </pattern>
+    </defs>
+    <rect width="${W}" height="${H}" fill="url(#grid)"/>
+    ${ZONES.map(z=>`
+      <rect x="${z.x-5}" y="${z.y-20}" width="${z.w+10}" height="${z.h+25}"
+        fill="${z.color}" stroke="rgba(0,212,255,0.2)" stroke-width="1" rx="4"/>
+      <text x="${z.x+z.w/2-5}" y="${z.y-6}" fill="rgba(0,212,255,0.5)"
+        font-family="'Share Tech Mono'" font-size="9" text-anchor="middle">${z.id}: ${z.name}</text>
+    `).join('')}
+    ${RACKS.map(r => renderRackSVG(r)).join('')}
+    <text x="${W-10}" y="${H-8}" fill="rgba(0,212,255,0.2)" font-family="'Share Tech Mono'" font-size="9" text-anchor="end">S.T DC DIGITAL TWIN — FLOOR A</text>
+  </svg>`;
+
+  // attach click handlers
+  RACKS.forEach(r => {
+    const el = document.getElementById(`rack-${r.id}`);
+    if(el) {
+      el.addEventListener('click', () => showRackDetail(r.id));
+      el.addEventListener('mousemove', e => showTooltip(e, r));
+      el.addEventListener('mouseleave', () => hideTooltip());
+    }
+  });
+}
+
+function renderRackSVG(r) {
+  const colors = { normal:'#003a22', alert:'#3a2200', fire:'#3a0000', isolated:'#002040' };
+  const strokes = { normal:'var(--accent2)', alert:'var(--warn)', fire:'var(--danger)', isolated:'#3355aa' };
+  const fill = colors[r.state] || colors.normal;
+  const stroke = strokes[r.state] || strokes.normal;
+  const glow = r.state==='fire' ? 'filter:url(#glow)' : '';
+
+  const barH = Math.min(r.temp/90 * 30, 30);
+  const barColor = r.temp > 70 ? '#ff3b3b' : r.temp > 55 ? '#ffaa00' : '#00ff9d';
+
+  return `<g class="rack ${r.state==='isolated'?'isolated':''} ${r.state==='fire'?'fire':''}"
+    id="rack-${r.id}" style="cursor:pointer;">
+    <rect class="rack-bg" x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}"
+      fill="${fill}" stroke="${stroke}" stroke-width="${r.state==='fire'?2:1}" rx="3"
+      style="${glow}"/>
+    <!-- temp bar -->
+    <rect x="${r.x+4}" y="${r.y+r.h-barH-4}" width="8" height="${barH}"
+      fill="${barColor}" rx="1" opacity="0.8"/>
+    <!-- label -->
+    <text x="${r.x+r.w/2}" y="${r.y+20}" fill="rgba(200,223,240,0.9)"
+      font-family="'Share Tech Mono'" font-size="11" text-anchor="middle" font-weight="bold">${r.id}</text>
+    <text x="${r.x+r.w/2}" y="${r.y+34}" fill="rgba(200,223,240,0.5)"
+      font-family="'Share Tech Mono'" font-size="9" text-anchor="middle">${r.temp.toFixed(1)}°C</text>
+    ${r.state==='fire' ? `
+      <text x="${r.x+r.w/2}" y="${r.y+50}" fill="#ff3b3b"
+        font-family="'Share Tech Mono'" font-size="9" text-anchor="middle">FIRE</text>` : ''}
+    ${r.state==='isolated' ? `
+      <text x="${r.x+r.w/2}" y="${r.y+50}" fill="#ffaa00"
+        font-family="'Share Tech Mono'" font-size="9" text-anchor="middle">ISOL</text>` : ''}
+  </g>`;
+}
+
+// ═══════════════════════════════════════════════
+// SENSOR CARDS
+// ═══════════════════════════════════════════════
+function buildSensorGrid() {
+  const grid = document.getElementById('sensorGrid');
+  grid.innerHTML = SENSORS.map(s=>`
+    <div class="sensor-card" id="sc-${s.key}">
+      <div class="sensor-label">${s.label}</div>
+      <div class="sensor-value normal" id="sv-${s.key}">--<span style="font-size:11px;"> ${s.unit}</span></div>
+      <div class="sensor-bar"><div class="sensor-bar-fill" id="sb-${s.key}" style="width:0%;background:var(--accent2);"></div></div>
+      <svg class="sparkline" id="spark-${s.key}"><polyline fill="none" stroke="var(--accent)" stroke-width="1.5" points=""/></svg>
+    </div>
+  `).join('');
+}
+
+function updateSensors() {
+  // compute aggregated values
+  const vals = {
+    temp:    Math.max(...RACKS.map(r=>r.temp)),
+    smoke:   Math.max(...RACKS.map(r=>r.smoke)),
+    current: Math.max(...RACKS.map(r=>r.current)),
+    battV:   Math.min(...RACKS.map(r=>r.battV)),
+    risk:    state.riskScore,
+    humid:   state.humid,
+  };
+
+  SENSORS.forEach(s => {
+    const v = vals[s.key];
+    s.history.push(v);
+    if(s.history.length > 40) s.history.shift();
+
+    const pct = Math.min(v/s.max*100, 100);
+    const cls = v >= s.dangerAt ? 'danger' : v >= s.warnAt ? 'warn' : 'normal';
+    const barColor = cls==='danger'?'var(--danger)':cls==='warn'?'var(--warn)':'var(--accent2)';
+
+    const vEl = document.getElementById(`sv-${s.key}`);
+    const bEl = document.getElementById(`sb-${s.key}`);
+    if(vEl) {
+      vEl.className = `sensor-value ${cls}`;
+      vEl.innerHTML = `${v.toFixed(s.key==='battV'?1:0)}<span style="font-size:11px"> ${s.unit}</span>`;
+    }
+    if(bEl) { bEl.style.width=pct+'%'; bEl.style.background=barColor; }
+
+    // sparkline
+    const spark = document.querySelector(`#spark-${s.key} polyline`);
+    if(spark && s.history.length > 1) {
+      const w=160, h=30, n=s.history.length;
+      const pts = s.history.map((hv,i)=>{
+        const x = (i/(n-1))*w;
+        const y = h - (hv/s.max)*h;
+        return `${x},${y}`;
+      }).join(' ');
+      spark.setAttribute('points', pts);
+      spark.setAttribute('stroke', barColor);
+    }
+  });
+}
+
+// ═══════════════════════════════════════════════
+// SIMULATION TICK
+// ═══════════════════════════════════════════════
+function tick() {
+  state.tickCount++;
+
+  // normal drift
+  RACKS.forEach(r => {
+    if(r.state === 'normal') {
+      r.temp += (Math.random()-0.5)*1.5;
+      r.temp = Math.max(18, Math.min(35, r.temp));
+      r.smoke += (Math.random()-0.5)*1;
+      r.smoke = Math.max(0, Math.min(20, r.smoke));
+      r.current += (Math.random()-0.5)*2;
+      r.current = Math.max(15, Math.min(35, r.current));
+      r.battV += (Math.random()-0.5)*0.1;
+      r.battV = Math.max(47, Math.min(50, r.battV));
+    }
+    if(r.state === 'fire') {
+      r.temp = Math.min(r.temp + 4 + Math.random()*3, 180);
+      r.smoke = Math.min(r.smoke + 30 + Math.random()*20, 500);
+      r.current = Math.min(r.current + 3, 80);
+      if(state.fireType==='thermal') r.battV = Math.max(r.battV - 0.5, 32);
+
+      // spread risk
+      state.riskScore = Math.min(state.riskScore + 2, 100);
+
+      // spread to neighbors
+      if(state.tickCount % 8 === 0) spreadFire(r);
+    }
+    if(r.state === 'alert') {
+      r.temp = Math.min(r.temp + 1, 70);
+      r.smoke = Math.min(r.smoke + 5, 150);
+    }
+    if(r.state === 'isolated') {
+      r.temp = Math.max(r.temp - 0.5, 22);
+      r.smoke = Math.max(r.smoke - 3, 0);
+    }
+  });
+
+  state.humid += (Math.random()-0.5)*1;
+  state.humid = Math.max(30, Math.min(90, state.humid));
+
+  updateSensors();
+  renderMap();
+  updateRiskUI();
+  updateClock();
+
+  // sensor tick blink
+  const st = document.getElementById('sensorTick');
+  if(st) st.style.color = state.tickCount%2===0 ? 'var(--accent)' : 'var(--muted)';
+}
+
+function spreadFire(source) {
+  const nearby = RACKS.filter(r =>
+    r.id !== source.id &&
+    r.state === 'normal' &&
+    Math.abs(r.x - source.x) < 120 &&
+    Math.abs(r.y - source.y) < 100
+  );
+  if(nearby.length > 0 && Math.random() < 0.25) {
+    const target = nearby[Math.floor(Math.random()*nearby.length)];
+    target.state = 'alert';
+    addLog(`연기 확산 감지: ${target.id} 구역 경보`, 'warn');
+  }
+}
+
+// ═══════════════════════════════════════════════
+// FIRE TRIGGER
+// ═══════════════════════════════════════════════
+function triggerFire(type) {
+  state.fireType = type;
+  state.phase = 1;
+
+  // pick random rack
+  const normals = RACKS.filter(r=>r.state==='normal');
+  const target = normals[Math.floor(Math.random()*normals.length)];
+  target.state = 'fire';
+  state.fireRack = target.id;
+
+  // sensor spike
+  target.temp = 85;
+  target.smoke = 280;
+  target.current = 68;
+  if(type==='thermal') target.battV = 38;
+
+  updatePhase(1, 'fire');
+  updateFireType(type);
+
+  addLog(`[경보] ${target.id} 구역 화재 감지`, 'danger');
+  addLog(`센서 복합 신호: T=${target.temp.toFixed(0)}°C, 연기=${target.smoke.toFixed(0)}ppm`, 'warn');
+
+  setTimeout(() => {
+    addLog(`화재 유형 분류: ${type==='arc'?'전기 아크형':'배터리 열폭주형'}`, 'warn');
+    addLog(`${type==='arc'?'권고: 전원 차단 + 할로겐화물 소화제':'권고: 냉각 유지 + 배터리팩 단위 차단'}`, 'info');
+    updatePhase(2);
+    document.getElementById('btnAutoRespond').disabled = false;
+    document.getElementById('btnFireArc').disabled = true;
+    document.getElementById('btnFireThermal').disabled = true;
+  }, 1200);
+
+  document.getElementById('systemDot').classList.add('alert');
+  document.getElementById('systemStatus').textContent = '⚠ FIRE DETECTED';
+  document.getElementById('mapStatus').textContent = '화재 감지됨';
+  document.getElementById('mapStatus').style.color = 'var(--danger)';
+}
+
+function updateFireType(type) {
+  const badge = document.getElementById('fireTypeBadge');
+  const desc  = document.getElementById('fireTypeDesc');
+  if(type==='arc') {
+    badge.className='fire-type-badge arc';
+    badge.textContent='⚡ 전기 아크형 화재';
+    desc.innerHTML='UPS 또는 배선 결함에 의한 전기 아크·과열.<br><br>대응: 즉각 전원 차단 → 할로겐화물 계열 소화제 방사 → 배선 교체 확인 후 복구';
+  } else {
+    badge.className='fire-type-badge thermal';
+    badge.textContent='🔋 배터리 열폭주형 화재';
+    desc.innerHTML='리튬이온 배터리 열폭주에 의한 연쇄 발화.<br><br>대응: 냉각 유지 → 배터리팩 단위 전원 차단 → 격리 구획 봉인 → 장기 모니터링';
+  }
+}
+
+// ═══════════════════════════════════════════════
+// AUTO RESPONSE
+// ═══════════════════════════════════════════════
+function startAutoResponse() {
+  if(state.autoRunning) return;
+  state.autoRunning = true;
+  document.getElementById('btnAutoRespond').disabled = true;
+
+  // Phase 3: Isolate
+  setTimeout(() => {
+    updatePhase(3);
+    addLog('자동 격리 개시: 화재 구역 전원 차단', 'info');
+    RACKS.forEach(r => {
+      if(r.state==='fire' || r.state==='alert') {
+        r.state='isolated';
+        state.isolated.add(r.id);
+        setTimeout(()=>addLog(`${r.id} 격리 완료`, 'ok'), 300+Math.random()*800);
+      }
+    });
+    state.riskScore = Math.max(state.riskScore - 20, 0);
+  }, 500);
+
+  // Phase 4: Suppress
+  setTimeout(() => {
+    updatePhase(4);
+    addLog(`소화 시스템 가동: ${state.fireType==='arc'?'할로겐화물 가스':'CO₂ + 냉각수'} 방사`, 'info');
+    RACKS.forEach(r => {
+      if(r.state==='isolated') {
+        r.temp = Math.max(r.temp - 40, 25);
+        r.smoke = Math.max(r.smoke - 200, 5);
+      }
+    });
+    state.riskScore = Math.max(state.riskScore - 25, 0);
+  }, 3000);
+
+  // Phase 5: Recover
+  setTimeout(() => {
+    updatePhase(5);
+    addLog('소화 완료. 복구 우선순위 생성 중...', 'info');
+    state.riskScore = Math.min(state.riskScore, 45);
+    renderRecovery();
+    document.getElementById('systemDot').classList.remove('alert');
+    document.getElementById('systemStatus').textContent = 'RECOVERY IN PROGRESS';
+    document.getElementById('mapStatus').textContent = '복구 진행 중';
+    document.getElementById('mapStatus').style.color = 'var(--warn)';
+    startRecoverySteps();
+  }, 6000);
+}
+
+function startRecoverySteps() {
+  RECOVERY.forEach((item, i) => {
+    setTimeout(() => {
+      state.recoverStep = i;
+      addLog(`복구 시작: ${item.name} (${item.svc})`, 'ok');
+      renderRecovery();
+      if(i===RECOVERY.length-1) {
+        setTimeout(() => {
+          addLog('모든 서비스 복구 완료 — 시스템 정상화', 'ok');
+          document.getElementById('systemStatus').textContent = 'SYSTEM RESTORED';
+          document.getElementById('mapStatus').textContent = '복구 완료';
+          document.getElementById('mapStatus').style.color = 'var(--accent2)';
+          state.recoverStep = RECOVERY.length;
+          state.riskScore = 8;
+          renderRecovery();
+          // un-isolate racks
+          RACKS.forEach(r=>{ if(r.state==='isolated'){ r.state='normal'; r.temp=24; r.smoke=2; }});
+        }, 2000);
+      }
+    }, i * 2500);
+  });
+}
+
+function renderRecovery() {
+  const el = document.getElementById('recoveryList');
+  el.innerHTML = RECOVERY.map((item,i)=>{
+    let cls = 'pending', statusText = 'PENDING';
+    if(i < state.recoverStep) { cls='done'; statusText='✓ DONE'; }
+    else if(i === state.recoverStep && state.phase===5) { cls='active'; statusText='● ACTIVE'; }
+    return `<div class="recovery-item ${cls}">
+      <div class="rec-num">${i+1}</div>
+      <div class="rec-info">
+        <div class="rec-name">${item.name}</div>
+        <div class="rec-dep">${item.dep}</div>
+      </div>
+      <div class="rec-status ${cls}">${statusText}</div>
+    </div>`;
+  }).join('');
+}
+
+// ═══════════════════════════════════════════════
+// RACK DETAIL
+// ═══════════════════════════════════════════════
+function showRackDetail(id) {
+  const r = RACKS.find(x=>x.id===id);
+  if(!r) return;
+  document.getElementById('rackDetailId').textContent = id;
+  const risk = Math.min(Math.round((r.temp/90)*40 + (r.smoke/500)*40 + (r.state==='fire'?20:0)), 100);
+  const rColor = risk>70?'var(--danger)':risk>40?'var(--warn)':'var(--accent2)';
+  document.getElementById('rackDetailBody').innerHTML = `
+    <div class="rack-detail">
+      <div class="rack-detail-row"><span>상태</span><span style="color:${r.state==='fire'?'var(--danger)':r.state==='isolated'?'var(--warn)':'var(--accent2)'};">${{normal:'정상',alert:'경보',fire:'화재',isolated:'격리'}[r.state]||r.state}</span></div>
+      <div class="rack-detail-row"><span>온도</span><span>${r.temp.toFixed(1)} °C</span></div>
+      <div class="rack-detail-row"><span>연기 농도</span><span>${r.smoke.toFixed(0)} ppm</span></div>
+      <div class="rack-detail-row"><span>전류</span><span>${r.current.toFixed(1)} A</span></div>
+      <div class="rack-detail-row"><span>배터리 전압</span><span>${r.battV.toFixed(1)} V</span></div>
+      <div class="rack-detail-row"><span>존</span><span>${r.zone}</span></div>
+      <div style="margin-top:10px;font-family:var(--font-mono);font-size:10px;color:var(--muted);">데이터 위험 점수</div>
+      <div class="data-risk-bar"><div class="data-risk-fill" style="width:${risk}%;background:${rColor};"></div></div>
+      <div style="font-family:var(--font-mono);font-size:14px;color:${rColor};text-align:right;">${risk} / 100</div>
+    </div>`;
+}
+
+// ═══════════════════════════════════════════════
+// UI HELPERS
+// ═══════════════════════════════════════════════
+function updatePhase(n, extra) {
+  state.phase = n;
+  const steps = document.querySelectorAll('.phase-step');
+  steps.forEach((el,i)=>{
+    el.className = 'phase-step';
+    if(i < n) el.classList.add('done');
+    else if(i===n) el.classList.add(extra==='fire'?'fire':'active');
+  });
+}
+
+function updateRiskUI() {
+  const score = state.riskScore;
+  const arc = document.getElementById('riskArc');
+  const num = document.getElementById('riskNum');
+  const action = document.getElementById('riskAction');
+  if(!arc) return;
+  const offset = 251.2 * (1 - score/100);
+  arc.setAttribute('stroke-dashoffset', offset);
+  const color = score>=70?'var(--danger)':score>=40?'var(--warn)':'var(--accent2)';
+  arc.setAttribute('stroke', color);
+  if(num) { num.textContent=Math.round(score); num.setAttribute('fill', color); }
+  if(action) {
+    if(score>=70) action.innerHTML='<span style="color:var(--danger)">즉시 격리 · 백업 개시 권고</span>';
+    else if(score>=40) action.innerHTML='<span style="color:var(--warn)">백업 우선순위 상향 권고</span>';
+    else action.textContent = '정상 — 조치 불필요';
+  }
+}
+
+function addLog(msg, type='info') {
+  const now = new Date();
+  const time = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}:${String(now.getSeconds()).padStart(2,'0')}`;
+  state.logs.unshift({time, msg, type});
+  if(state.logs.length > 60) state.logs.pop();
+
+  const container = document.getElementById('logContainer');
+  const entry = document.createElement('div');
+  entry.className = 'log-entry';
+  entry.innerHTML = `<span class="log-time">${time}</span><span class="log-msg ${type}">${msg}</span>`;
+  container.insertBefore(entry, container.firstChild);
+  if(container.children.length > 40) container.removeChild(container.lastChild);
+
+  const cnt = document.getElementById('logCount');
+  if(cnt) cnt.textContent = `${state.logs.length} EVENTS`;
+}
+
+function updateClock() {
+  const el = document.getElementById('clock');
+  if(el) {
+    const n=new Date();
+    el.textContent = `${String(n.getHours()).padStart(2,'0')}:${String(n.getMinutes()).padStart(2,'0')}:${String(n.getSeconds()).padStart(2,'0')}`;
+  }
+}
+
+function showTooltip(e, r) {
+  const t = document.getElementById('tooltip');
+  t.style.display='block';
+  t.style.left=(e.clientX+14)+'px';
+  t.style.top=(e.clientY-10)+'px';
+  t.innerHTML=`<b>${r.id}</b> (${r.zone})<br>온도: ${r.temp.toFixed(1)}°C<br>연기: ${r.smoke.toFixed(0)} ppm<br>상태: ${r.state}`;
+}
+function hideTooltip() { document.getElementById('tooltip').style.display='none'; }
+
+function resetSimulation() {
+  RACKS.forEach(r=>{
+    r.state='normal'; r.temp=22+Math.random()*8;
+    r.smoke=Math.random()*5; r.current=20+Math.random()*10;
+    r.battV=48+Math.random()*2;
+  });
+  SENSORS.forEach(s=>s.history=[]);
+  state = { phase:0, fireType:null, fireRack:null, isolated:new Set(),
+    riskScore:0, recoverStep:0, tickCount:0, running:false, autoRunning:false,
+    logs:state.logs, humid:45 };
+  updatePhase(0);
+  const badge = document.getElementById('fireTypeBadge');
+  if(badge) { badge.className='fire-type-badge none'; badge.textContent='✓ 화재 없음 / NOMINAL'; }
+  document.getElementById('fireTypeDesc').innerHTML='';
+  document.getElementById('systemDot').classList.remove('alert');
+  document.getElementById('systemStatus').textContent='SYSTEM NOMINAL';
+  document.getElementById('mapStatus').textContent='정상 운영 중';
+  document.getElementById('mapStatus').style.color='var(--accent2)';
+  document.getElementById('btnAutoRespond').disabled=true;
+  document.getElementById('btnFireArc').disabled=false;
+  document.getElementById('btnFireThermal').disabled=false;
+  document.getElementById('recoveryList').innerHTML='<div style="color:var(--muted);font-family:var(--font-mono);font-size:11px;">화재 발생 후 복구 순서가 자동 생성됩니다</div>';
+  addLog('시스템 초기화 완료', 'ok');
+}
+
+// ═══════════════════════════════════════════════
+// INIT
+// ═══════════════════════════════════════════════
+buildSensorGrid();
+renderMap();
+addLog('S.T DC 디지털 트윈 시스템 초기화', 'ok');
+addLog('전체 랙 16개 모니터링 시작', 'info');
+addLog('센서 배열 정상 — 화재 없음', 'ok');
+
+setInterval(tick, 600);
+</script>
+</body>
+</html>
